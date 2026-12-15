@@ -188,12 +188,12 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
 
     <div class="sec">
       <div class="row" style="align-items:flex-start">
-        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: AMZS</p></div>
+        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: Petrol Ponikva / AMZS</p></div>
         <span id="delta" class="delta"></span>
       </div>
       <div class="cw">
         <canvas id="priceChart"></canvas>
-        <div id="chart-empty">Zgodovina cen se polni sproti ob tedenskih osvežitvah (vir: AMZS).</div>
+        <div id="chart-empty">Zgodovina cen se polni sproti ob tedenskih osvežitvah (vir: Petrol Ponikva / AMZS).</div>
       </div>
       <div class="seg sm" id="ranges">
         <button data-m="1" onclick="setRange(1)">1 mes.</button>
@@ -516,7 +516,7 @@ function updateChart() {
   const empty = pts.length < 2;
   $('chart-empty').style.display = empty ? 'flex' : 'none';
   $('priceChart').style.display = empty ? 'none' : 'block';
-  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = 'Vir: AMZS'; return; }
+  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = 'Vir: Petrol Ponikva / AMZS'; return; }
 
   const first = pts[0].p, last = pts[pts.length - 1].p, pct = (last - first) / first * 100;
   const dl = $('delta');
@@ -525,7 +525,7 @@ function updateChart() {
   const from = parseISO(pts[0].s);
   $('chart-note').textContent = from - cut > 20 * 864e5
     ? 'Podatki so na voljo od ' + fmtDate(from, { day: 'numeric', month: 'numeric', year: 'numeric' })
-    : 'Vir: AMZS';
+    : 'Vir: Petrol Ponikva / AMZS';
 
   const vals = pts.map(h => h.p), lo0 = Math.min(...vals), hi0 = Math.max(...vals);
   let yMin = Math.floor(lo0 * 10 + 1e-9) / 10, yMax = Math.ceil(hi0 * 10 - 1e-9) / 10;
@@ -609,40 +609,38 @@ function parseAmzs(text) {
   return { s: iso(s), e: iso(e), diesel, petrol };
 }
 
-/* Rezervni viri: cena na neavtocestni postaji (Petrol Ponikva), ne povprečje vseh postaj */
-const FALLBACK_STATION = /ponikva/i;
+/* Glavni vir: cena na neavtocestni postaji PETROL PONIKVA */
+const STATION_NAME = /petrol\s+ponikva|ponikva\s+petrol/i;
 const okPrice = v => Number.isFinite(v) && v > 1 && v < 3;
+const numOf = v => parseFloat(String(v && typeof v === 'object' ? v.price : v).replace(',', '.'));
 
-/* goriva.si API: iskanje po imenu postaje */
+/* goriva.si API (isti vir, iz katerega črpajo tudi druge strani) */
 function parseGorivaApi(text) {
-  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  const a = text.search(/[\[{]/), b = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
   if (a < 0 || b < a) return null;
   let j; try { j = JSON.parse(text.slice(a, b + 1)); } catch (e) { return null; }
-  const list = (j.results || []).filter(x => FALLBACK_STATION.test(x.name || ''));
-  const st = list.find(x => /petrol/i.test(x.name)) || list[0];
+  const arr = Array.isArray(j) ? j : (j.results || []);
+  const st = arr.find(x => STATION_NAME.test(x.name || ''));
   if (!st) return null;
   const pr = {};
-  if (Array.isArray(st.prices)) st.prices.forEach(x => { pr[String(x.fuel || x.name || x.type || x.key || '').toLowerCase()] = x.price; });
+  if (Array.isArray(st.prices)) st.prices.forEach(x => { pr[String(x.fuel || x.name || x.type || x.key || '').toLowerCase()] = x; });
   else Object.keys(st.prices || {}).forEach(k => { pr[k.toLowerCase()] = st.prices[k]; });
-  const diesel = parseFloat(pr['dizel']), petrol = parseFloat(pr['95']);
+  const get = re => { const k = Object.keys(pr).find(k => re.test(k)); return k ? numOf(pr[k]) : NaN; };
+  const petrol = get(/^(95|nmb-?95|eurosuper.?95)$/), diesel = get(/^(dizel|diesel)$/);
   return okPrice(diesel) && okPrice(petrol) ? { diesel, petrol, label: 'Petrol Ponikva (goriva.si)' } : null;
 }
 
-/* spletnaorodja.si: seznam postaj; vzamemo Petrol Ponikvo, sicer najpogostejšo ceno Petrolovih postaj */
+/* spletnaorodja.si: seznam postaj – uporabno samo, če je na prebranem seznamu PETROL PONIKVA */
 function parseSpletnaOrodja(text) {
   const clean = text.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\u00A0/g, ' ');
-  const rows = clean.split(/PETROL\s+(?=[A-ZČŠŽ])/).slice(1).map(b => {
+  const blocks = clean.split(/PETROL\s+(?=[A-ZČŠŽ])/).slice(1);
+  for (const b of blocks) {
+    if (!/^PONIKVA/.test(b.trim())) continue;
     const p = /(?:^|\D)95\s*([1-4][.,]\d{3})\s*€/.exec(b), d = /dizel\s*([1-4][.,]\d{3})\s*€/i.exec(b);
-    return { name: b.slice(0, 80), petrol: p ? parseFloat(p[1].replace(',', '.')) : NaN, diesel: d ? parseFloat(d[1].replace(',', '.')) : NaN };
-  }).filter(r => okPrice(r.petrol) && okPrice(r.diesel));
-  const pon = rows.find(r => FALLBACK_STATION.test(r.name));
-  if (pon) return { diesel: pon.diesel, petrol: pon.petrol, label: 'Petrol Ponikva (spletnaorodja.si)' };
-  const cnt = new Map();
-  rows.forEach(r => { const k = r.petrol + '|' + r.diesel; cnt.set(k, (cnt.get(k) || 0) + 1); });
-  const best = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (!best || best[1] < 3 || best[1] < rows.length / 2) return null;
-  const [petrol, diesel] = best[0].split('|').map(Number);
-  return { diesel, petrol, label: 'najpogostejša cena Petrol postaj (spletnaorodja.si)' };
+    const petrol = p ? numOf(p[1]) : NaN, diesel = d ? numOf(d[1]) : NaN;
+    if (okPrice(petrol) && okPrice(diesel)) return { diesel, petrol, label: 'Petrol Ponikva (spletnaorodja.si)' };
+  }
+  return null;
 }
 
 async function fetchViaProxies(target, parser) {
@@ -667,6 +665,13 @@ async function fetchViaProxies(target, parser) {
   return null;
 }
 
+/* Zapis cene postaje v zgodovino: enaka cena podaljša zadnji zapis, nova cena odpre novega */
+function stationEntry(hist, price) {
+  const t = iso(new Date()), last = hist[hist.length - 1];
+  if (last && last.src === 'st' && last.p === price && last.e <= t) return { s: last.s, e: t, p: price, src: 'st' };
+  return { s: t, e: t, p: price, src: 'st' };
+}
+
 /* Opozorilo, če zadnja znana regulirana cena ne velja več za današnji dan */
 function staleNote() {
   const h = fuelData[activeTab].hist, last = h[h.length - 1];
@@ -677,42 +682,46 @@ function staleNote() {
 
 async function fetchFuelPrices() {
   const status = $('price-status'), dateEl = $('price-date');
-  status.textContent = 'Preverjam podatke z AMZS …';
+  status.textContent = 'Preverjam ceno na postaji Petrol Ponikva …';
   status.className = 'hint st warn';
   let ok = false;
 
-  /* 1) AMZS – regulirana cena z datumom veljavnosti */
-  const rec = await fetchViaProxies('https://www.amzs.si/na-poti/cene-goriv-po-evropi', parseAmzs);
-  if (rec) {
-    mergeHist('diesel', [{ s: rec.s, e: rec.e, p: rec.diesel }]);
-    mergeHist('petrol', [{ s: rec.s, e: rec.e, p: rec.petrol }]);
-    fuelData.diesel.price = currentOf('diesel').p.toFixed(3);
-    fuelData.petrol.price = currentOf('petrol').p.toFixed(3);
+  /* 1) PETROL PONIKVA – goriva.si, nato spletnaorodja.si */
+  const apiBase = 'https://goriva.si/api/v1/search/?franchise=&o=&radius=';
+  const st = await fetchViaProxies(apiBase + '&position=&name=Ponikva', parseGorivaApi)
+          || await fetchViaProxies(apiBase + '&position=Ponikva&name=', parseGorivaApi)
+          || await fetchViaProxies('https://spletnaorodja.si/cene-naftnih-derivatov-goriva', parseSpletnaOrodja);
+  if (st) {
+    mergeHist('diesel', [stationEntry(fuelData.diesel.hist, st.diesel)]);
+    mergeHist('petrol', [stationEntry(fuelData.petrol.hist, st.petrol)]);
+    fuelData.diesel.price = st.diesel.toFixed(3);
+    fuelData.petrol.price = st.petrol.toFixed(3);
     ls('diesel_price', fuelData.diesel.price);
     ls('petrol95_price', fuelData.petrol.price);
     ls('fuel_last_update', new Date().toISOString());
-    if (!staleNote()) {
-      status.textContent = 'Posodobljeno s strani AMZS';
-      status.className = 'hint st ok';
-      dateEl.textContent = 'Vir: AMZS · velja od ' + fmtDate(parseISO(rec.s), { day: 'numeric', month: 'numeric', year: 'numeric' }) + ' · osveženo ' + new Date().toLocaleDateString('sl-SI');
-      loadTabInputs(); calculate(); updateChart();
-      ok = true;
-    }
+    status.textContent = 'Posodobljeno: Petrol Ponikva';
+    status.className = 'hint st ok';
+    dateEl.textContent = 'Vir: ' + st.label + ' · osveženo ' + new Date().toLocaleDateString('sl-SI');
+    loadTabInputs(); calculate(); updateChart();
+    ok = true;
   }
 
-  /* 2) Rezerva (tudi ko AMZS še ni objavil nove cene): cena na neavtocestni postaji, ne vpisuje se v zgodovino */
+  /* 2) Rezerva: AMZS – regulirana cena (velja le, dokler regulacija obstaja) */
   if (!ok) {
-    const alt = await fetchViaProxies('https://goriva.si/api/v1/search/?franchise=&name=Ponikva&o=&position=&radius=', parseGorivaApi)
-             || await fetchViaProxies('https://spletnaorodja.si/cene-naftnih-derivatov-goriva', parseSpletnaOrodja);
-    if (alt) {
-      fuelData.diesel.price = alt.diesel.toFixed(3);
-      fuelData.petrol.price = alt.petrol.toFixed(3);
+    status.textContent = 'Preverjam podatke z AMZS …';
+    const rec = await fetchViaProxies('https://www.amzs.si/na-poti/cene-goriv-po-evropi', parseAmzs);
+    if (rec) {
+      mergeHist('diesel', [{ s: rec.s, e: rec.e, p: rec.diesel }]);
+      mergeHist('petrol', [{ s: rec.s, e: rec.e, p: rec.petrol }]);
+      fuelData.diesel.price = currentOf('diesel').p.toFixed(3);
+      fuelData.petrol.price = currentOf('petrol').p.toFixed(3);
       ls('diesel_price', fuelData.diesel.price);
       ls('petrol95_price', fuelData.petrol.price);
       ls('fuel_last_update', new Date().toISOString());
-      status.textContent = 'Cena na postaji (ni uradna regulirana)';
-      status.className = 'hint st ok';
-      dateEl.textContent = 'Vir: ' + alt.label + ' · ' + new Date().toLocaleDateString('sl-SI');
+      const stale = staleNote();
+      status.textContent = stale ? '⚠ Cena morda ni aktualna' : 'Posodobljeno s strani AMZS';
+      status.className = 'hint st ' + (stale ? 'warn' : 'ok');
+      dateEl.textContent = stale || ('Vir: AMZS (regulirana cena) · velja od ' + fmtDate(parseISO(rec.s), { day: 'numeric', month: 'numeric', year: 'numeric' }) + ' · osveženo ' + new Date().toLocaleDateString('sl-SI'));
       loadTabInputs(); calculate(); updateChart();
       ok = true;
     }
@@ -722,7 +731,6 @@ async function fetchFuelPrices() {
     const stale = staleNote();
     status.textContent = stale ? '⚠ Cena morda ni aktualna' : 'Lokalno shranjeni podatki';
     status.className = 'hint st warn';
-    if (stale) loadTabInputs(); calculate(); updateChart();
     const lu = ls('fuel_last_update');
     dateEl.textContent = stale || (lu ? 'Zadnja osvežitev: ' + new Date(lu).toLocaleDateString('sl-SI') : 'Brez povezave');
   }
