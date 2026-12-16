@@ -188,12 +188,12 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
 
     <div class="sec">
       <div class="row" style="align-items:flex-start">
-        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: Petrol Ponikva / AMZS</p></div>
+        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: Petrol Ponikva, regulirane cene</p></div>
         <span id="delta" class="delta"></span>
       </div>
       <div class="cw">
         <canvas id="priceChart"></canvas>
-        <div id="chart-empty">Zgodovina cen se polni sproti ob tedenskih osvežitvah (vir: Petrol Ponikva / AMZS).</div>
+        <div id="chart-empty">Zgodovina cen se polni sproti ob tedenskih osvežitvah (vir: Petrol Ponikva, regulirane cene).</div>
       </div>
       <div class="seg sm" id="ranges">
         <button data-m="1" onclick="setRange(1)">1 mes.</button>
@@ -397,7 +397,15 @@ function saveLog() { ls('fuel_log', JSON.stringify(log)); renderLog(); renderNot
 function resizePhoto(file) { return new Promise((resolve,reject)=>{ const im=new Image(), u=URL.createObjectURL(file); im.onload=()=>{const scale=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);resolve(c.toDataURL('image/jpeg',.76));};im.onerror=reject;im.src=u; }); }
 async function readReceiptPhoto(input,where) { const file=input.files&&input.files[0];if(!file)return;try{const data=await resizePhoto(file);if(where==='new'){newPhoto=data;$('photo-status').textContent='Fotografija pripravljena za shranjevanje.';}else{editPhoto=data;$('edit-photo-status').textContent='Fotografija pripravljena za shranjevanje.';}}catch(e){showToast('Fotografije ni bilo mogoče prebrati.');}finally{input.value='';} }
 function renderNoteChoices(){const opts=[...new Set(log.map(x=>(x.n||'').trim()).filter(Boolean))];$('saved-notes').innerHTML=opts.map(n=>`<option value="${esc(n)}"></option>`).join('');}
-function openPhoto(data){if(data)window.open(data,'_blank','noopener');}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function openPhoto(data){if(!data)return;if(data.startsWith('fs:')){if(window.openCloudPhoto)window.openCloudPhoto(data);return;}if(!data.startsWith('data:')){window.open(data,'_blank','noopener');return;}const w=window.open('about:blank','_blank');fetch(data).then(r=>r.blob()).then(b=>{const u=URL.createObjectURL(b);if(w)w.location=u;else downloadBlob(b,'racun.jpg');}).catch(()=>{if(w)w.close();showToast('Fotografije ni bilo mogoče odpreti.');});}
+
+
 
 function saveEntry() {
   const d = fuelData[activeTab];
@@ -509,14 +517,34 @@ function setRange(m) {
   updateChart();
 }
 
+/* Ena točka na spremembo cene: zaporedna obdobja z enako ceno se združijo */
+function priceSeries(cut) {
+  const pts = [];
+  fuelData[activeTab].hist.forEach(h => {
+    const last = pts[pts.length - 1];
+    if (last && last.p === h.p) { if (h.e > last.e) last.e = h.e; }
+    else pts.push({ s: h.s, e: h.e, p: h.p });
+  });
+  return pts.filter(h => parseISO(h.e) >= cut);
+}
+
+function addOldPrice() {
+  const s = $('old-date').value, p = parseFloat($('old-price').value.replace(',', '.'));
+  if (!s || s > iso(new Date()) || !(p > 0.5 && p < 4)) { showToast('Vnesi pretekli datum in ceno.'); return; }
+  mergeHist(activeTab, [{ s, e: s, p, src: 'man' }]);
+  $('old-price').value = '';
+  updateChart();
+  showToast('Cena je dodana v graf.');
+}
+
 function updateChart() {
   if (chart) { chart.destroy(); chart = null; }
   const cut = new Date(); cut.setHours(0, 0, 0, 0); cut.setMonth(cut.getMonth() - range);
-  const pts = fuelData[activeTab].hist.filter(h => parseISO(h.e) >= cut);
+  const pts = priceSeries(cut);
   const empty = pts.length < 2;
   $('chart-empty').style.display = empty ? 'flex' : 'none';
   $('priceChart').style.display = empty ? 'none' : 'block';
-  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = 'Vir: Petrol Ponikva / AMZS'; return; }
+  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = 'Vir: Petrol Ponikva, regulirane cene'; return; }
 
   const first = pts[0].p, last = pts[pts.length - 1].p, pct = (last - first) / first * 100;
   const dl = $('delta');
@@ -525,7 +553,7 @@ function updateChart() {
   const from = parseISO(pts[0].s);
   $('chart-note').textContent = from - cut > 20 * 864e5
     ? 'Podatki so na voljo od ' + fmtDate(from, { day: 'numeric', month: 'numeric', year: 'numeric' })
-    : 'Vir: Petrol Ponikva / AMZS';
+    : 'Vir: Petrol Ponikva, regulirane cene';
 
   const vals = pts.map(h => h.p), lo0 = Math.min(...vals), hi0 = Math.max(...vals);
   let yMin = Math.floor(lo0 * 10 + 1e-9) / 10, yMax = Math.ceil(hi0 * 10 - 1e-9) / 10;
@@ -567,7 +595,7 @@ function updateChart() {
           padding: 12, cornerRadius: 12, displayColors: false,
           titleFont: { family: ff, size: 11, weight: 600 }, bodyFont: { family: ff, size: 14, weight: 700 },
           callbacks: {
-            title: i => { const h = pts[i[0].dataIndex]; return fmtDate(parseISO(h.s), sd) + ' – ' + fmtDate(parseISO(h.e), sd); },
+            title: i => { const h = pts[i[0].dataIndex]; return h.s === h.e ? fmtDate(parseISO(h.s), sd) : fmtDate(parseISO(h.s), sd) + ' – ' + fmtDate(parseISO(h.e), sd); },
             label: c => fmt(c.parsed.y, 3) + ' €/l'
           }
         }
@@ -586,8 +614,9 @@ function mkDate(str, y) { const p = str.replace(/\s/g, '').split('.'); return ne
 function mergeHist(tab, list) {
   const m = new Map(fuelData[tab].hist.map(h => [h.s, h]));
   list.forEach(h => m.set(h.s, h));
-  fuelData[tab].hist = [...m.values()].sort((a, b) => a.s < b.s ? -1 : 1).slice(-110);
+  fuelData[tab].hist = [...m.values()].sort((a, b) => a.s < b.s ? -1 : 1).slice(-1500);
   ls(K[tab] + '_hist2', JSON.stringify(fuelData[tab].hist));
+  window.dispatchEvent(new Event('hist-changed'));
 }
 
 function currentOf(tab) {
@@ -683,10 +712,8 @@ function stationEntry(hist, price) {
 
 /* Opozorilo, če zadnja znana regulirana cena ne velja več za današnji dan */
 function staleNote() {
-  const h = fuelData[activeTab].hist, last = h[h.length - 1];
-  if (!last || iso(new Date()) <= last.e) return '';
-  const o = { day: 'numeric', month: 'numeric' };
-  return 'Cena je iz obdobja ' + fmtDate(parseISO(last.s), o) + ' – ' + fmtDate(parseISO(last.e), o) + ', nova še ni objavljena. Preveri jo ročno.';
+  const l = fuelData[activeTab].hist, last = l[l.length - 1];
+  return last && last.e < iso(new Date()) ? 'Zadnja znana cena je z dne ' + fmtDate(parseISO(last.e)) + '. Preveri jo ročno.' : '';
 }
 
 async function fetchFuelPrices() {
@@ -698,6 +725,7 @@ async function fetchFuelPrices() {
   /* 1) PETROL PONIKVA – petrol.si, nato goriva.si, nato spletnaorodja.si */
   const apiBase = 'https://goriva.si/api/v1/search/?franchise=&o=&radius=';
   const st = await fetchViaProxies('https://www.petrol.si/prodajna-mesta/543-bs-ponikva-bencinski-servis', parsePetrolSi)
+          || await fetchViaProxies('https://www.petrol.eu/gas-stations/map/0543-bs-ponikva-service-station', parsePetrolSi)
           || await fetchViaProxies(apiBase + '&position=&name=Ponikva', parseGorivaApi)
           || await fetchViaProxies(apiBase + '&position=Ponikva&name=', parseGorivaApi)
           || await fetchViaProxies('https://spletnaorodja.si/cene-naftnih-derivatov-goriva', parseSpletnaOrodja);
@@ -716,27 +744,6 @@ async function fetchFuelPrices() {
     ok = true;
   }
 
-  /* 2) Rezerva: AMZS – regulirana cena (velja le, dokler regulacija obstaja) */
-  if (!ok) {
-    status.textContent = 'Preverjam podatke z AMZS …';
-    const rec = await fetchViaProxies('https://www.amzs.si/na-poti/cene-goriv-po-evropi', parseAmzs);
-    if (rec) {
-      mergeHist('diesel', [{ s: rec.s, e: rec.e, p: rec.diesel }]);
-      mergeHist('petrol', [{ s: rec.s, e: rec.e, p: rec.petrol }]);
-      fuelData.diesel.price = currentOf('diesel').p.toFixed(3);
-      fuelData.petrol.price = currentOf('petrol').p.toFixed(3);
-      ls('diesel_price', fuelData.diesel.price);
-      ls('petrol95_price', fuelData.petrol.price);
-      ls('fuel_last_update', new Date().toISOString());
-      const stale = staleNote();
-      status.textContent = stale ? '⚠ Cena morda ni aktualna' : 'Posodobljeno s strani AMZS';
-      status.className = 'hint st ' + (stale ? 'warn' : 'ok');
-      dateEl.textContent = stale || ('Vir: AMZS (regulirana cena) · velja od ' + fmtDate(parseISO(rec.s), { day: 'numeric', month: 'numeric', year: 'numeric' }) + ' · osveženo ' + new Date().toLocaleDateString('sl-SI'));
-      loadTabInputs(); calculate(); updateChart();
-      ok = true;
-    }
-  }
-
   if (!ok) {
     const stale = staleNote();
     status.textContent = stale ? '⚠ Cena morda ni aktualna' : 'Lokalno shranjeni podatki';
@@ -747,6 +754,9 @@ async function fetchFuelPrices() {
 }
 
 /* ---------- Zagon ---------- */
+/* Regulirane cene do 15. 12. 2026 */
+const SEED = { diesel: [['2025-12-02','2025-12-15',1.485],['2025-12-16','2025-12-29',1.449],['2025-12-30','2026-01-12',1.407],['2026-01-13','2026-01-26',1.404],['2026-01-27','2026-02-09',1.441],['2026-02-10','2026-02-23',1.462],['2026-02-24','2026-03-09',1.465],['2026-03-10','2026-03-23',1.528],['2026-03-24','2026-03-30',1.696],['2026-03-31','2026-04-07',1.807],['2026-04-08','2026-04-13',1.894],['2026-04-14','2026-04-20',1.822],['2026-04-21','2026-04-28',1.736],['2026-04-29','2026-05-04',1.708],['2026-05-05','2026-05-11',1.734],['2026-05-12','2026-05-18',1.734],['2026-05-19','2026-05-25',1.753],['2026-05-26','2026-06-01',1.753],['2026-06-02','2026-06-08',1.647],['2026-06-09','2026-06-15',1.685],['2026-06-16','2026-06-22',1.718],['2026-06-23','2026-06-29',1.607],['2026-06-30','2026-07-06',1.605],['2026-07-07','2026-07-13',1.640],['2026-07-14','2026-07-20',1.723],['2026-07-21','2026-07-27',1.855],['2026-07-28','2026-08-03',1.828],['2026-08-04','2026-08-10',1.882],['2026-08-11','2026-08-17',1.753],['2026-08-18','2026-08-24',1.857],['2026-08-25','2026-08-31',1.903],['2026-09-01','2026-09-07',1.811],['2026-09-08','2026-09-14',1.939],['2026-09-15','2026-09-21',1.991],['2026-09-22','2026-09-28',2.012],['2026-09-29','2026-10-05',1.929],['2026-10-06','2026-10-12',1.883],['2026-10-13','2026-10-19',1.881],['2026-10-20','2026-10-26',1.923],['2026-10-27','2026-11-02',1.935],['2026-11-03','2026-11-09',1.949],['2026-11-10','2026-11-16',1.848],['2026-11-17','2026-11-23',1.798],['2026-11-24','2026-11-30',1.738],['2026-12-01','2026-12-07',1.666],['2026-12-08','2026-12-14',1.668],['2026-12-15','2026-12-15',1.669]], petrol: [['2026-01-13','2026-01-26',1.384],['2026-01-27','2026-02-09',1.411],['2026-02-10','2026-02-23',1.436],['2026-02-24','2026-03-09',1.436],['2026-03-10','2026-03-23',1.466],['2026-03-24','2026-03-30',1.581],['2026-03-31','2026-04-06',1.616],['2026-04-08','2026-04-13',1.653],['2026-04-14','2026-04-20',1.620],['2026-04-21','2026-04-27',1.605],['2026-04-29','2026-05-05',1.635],['2026-06-02','2026-06-08',1.603],['2026-06-09','2026-06-15',1.592],['2026-06-16','2026-06-22',1.592],['2026-06-23','2026-06-29',1.530],['2026-07-07','2026-07-13',1.561],['2026-07-14','2026-07-20',1.588],['2026-07-21','2026-07-27',1.649],['2026-07-28','2026-08-03',1.603],['2026-08-04','2026-08-10',1.583],['2026-08-11','2026-08-17',1.519],['2026-08-18','2026-08-24',1.582],['2026-08-25','2026-08-31',1.608],['2026-09-01','2026-09-07',1.623],['2026-09-08','2026-09-14',1.674],['2026-09-15','2026-09-21',1.718],['2026-09-22','2026-09-28',1.748],['2026-09-29','2026-10-05',1.760],['2026-10-06','2026-10-12',1.744],['2026-10-13','2026-10-19',1.742],['2026-10-20','2026-10-26',1.702],['2026-10-27','2026-11-02',1.627],['2026-11-03','2026-11-09',1.626],['2026-11-10','2026-11-16',1.506],['2026-11-17','2026-11-23',1.444],['2026-11-24','2026-11-30',1.413],['2026-12-01','2026-12-07',1.395],['2026-12-08','2026-12-14',1.428],['2026-12-15','2026-12-15',1.523]] };
+
 function loadSavedData() {
   injectDynamicManifest();
   for (const tab of ['diesel', 'petrol']) {
@@ -758,6 +768,8 @@ function loadSavedData() {
     try { if (h) d.hist = JSON.parse(h) || []; } catch (e) { d.hist = []; }
   }
   try { log = JSON.parse(ls('fuel_log')) || []; } catch (e) { log = []; }
+  for (const t of ['diesel', 'petrol']) mergeHist(t, SEED[t].map(([s, e, p]) => ({ s, e, p })));
+  $('chart-note').insertAdjacentHTML('afterend', '<details><summary class="link">Dodaj ceno za nazaj</summary><div class="row" style="margin-top:10px"><input id="old-date" type="date" class="in" style="padding:10px" aria-label="Datum"><input id="old-price" inputmode="decimal" class="in" style="padding:10px" placeholder="€/l" aria-label="Cena"><button class="link" onclick="addOldPrice()">Dodaj</button></div></details>');
   renderLog();
   const savedRange = parseInt(ls('chart_range'), 10);
   if ([1, 3, 6, 12].includes(savedRange)) range = savedRange;
@@ -799,14 +811,96 @@ window.onload = loadSavedData;
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getFirestore,doc,onSnapshot,setDoc} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-import {getStorage,ref,uploadString,getDownloadURL} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,getDoc,setDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const firebaseConfig={apiKey:'AIzaSyDrwx4gQx-ps_kunJjA_mgpl_FWr_fIT2s',authDomain:'gorivo-aplikacija.firebaseapp.com',projectId:'gorivo-aplikacija',storageBucket:'gorivo-aplikacija.firebasestorage.app',messagingSenderId:'834188205281',appId:'1:834188205281:web:33f80e28972a5a6fdc6ba0'};
-let auth,db,storage,stop=null,lastRemote='';
-{const app=initializeApp(firebaseConfig);auth=getAuth(app);db=getFirestore(app);storage=getStorage(app);onAuthStateChanged(auth,user=>{const b=$('authBtn');if(!user){if(stop)stop();b.textContent='Prijava z Google';b.onclick=googleSignIn;return;}b.textContent='Odjava · '+(user.displayName||user.email);b.onclick=()=>signOut(auth);const ref=doc(db,'users',user.uid,'apps','izracun');stop=onSnapshot(ref,s=>{if(s.exists()){const data=s.data().log||[],str=JSON.stringify(data);if(str!==JSON.stringify(log)){log=data;ls('fuel_log',str);renderLog();renderNoteChoices();}lastRemote=str;}else if(log.length)syncToCloud(user,log,ref);},()=>showToast('Firestore ni dosegljiv; preveri nastavitve in pravila.'));});}
+const app=initializeApp(firebaseConfig),auth=getAuth(app);
+const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
+let uid=null,stops=[],synced={},ready=false;
+const fail=e=>showToast('Sinhronizacija ni uspela ('+(e.code||e.message)+').');
+const at=(...p)=>doc(db,'users',uid,'apps',...p);
+const key=o=>JSON.stringify(o,Object.keys(o).sort());
+const keep=()=>ls('izracun_synced_'+uid,JSON.stringify(synced));
+const redraw=()=>{log.sort((a,b)=>a.id-b.id);ls('fuel_log',JSON.stringify(log));renderLog();renderNoteChoices();updateChart();};
+const busy=new Set();
+
+async function pushPhoto(x){
+  if(busy.has(x.id))return;busy.add(x.id);
+  const data=x.photo,user=uid;
+  try{await setDoc(at('izracun','photos',String(x.id)),{data});
+    const now=log.find(y=>y.id===x.id);
+    if(user===uid&&now&&now.photo===data){now.photo='fs:'+x.id+':'+Date.now();ls('fuel_log',JSON.stringify(log));}
+  }catch(e){fail(e);busy.delete(x.id);return;}
+  busy.delete(x.id);push();
+}
+function write(id,value,mark){
+  const old=synced[id];
+  if(mark===undefined)delete synced[id];else synced[id]=mark;
+  keep();
+  setDoc(at('izracun','entries',String(id)),value).catch(e=>{if(old===undefined)delete synced[id];else synced[id]=old;keep();fail(e);});
+}
+function push(){
+  if(!uid||!ready)return;
+  for(const x of log){
+    if(x.photo&&x.photo.startsWith('data:')){pushPhoto(x);continue;}
+    const k=key(x);if(synced[x.id]!==k)write(x.id,JSON.parse(k),k);
+  }
+  const ids=new Set(log.map(x=>String(x.id)));
+  Object.keys(synced).filter(id=>!ids.has(id)).forEach(id=>write(id,{id:+id,del:true}));
+}
+function pull(snap){
+  let changed=false;
+  snap.docChanges().forEach(c=>{
+    const r=c.doc.data(),id=c.doc.id,i=log.findIndex(x=>String(x.id)===id);
+    if(r.del){if(i>=0){log.splice(i,1);changed=true;}delete synced[id];return;}
+    const k=key(r),mine=i>=0?key(log[i]):null;
+    if(mine===k)synced[id]=k;
+    else if(mine===null?synced[id]===undefined:mine===synced[id]){if(i>=0)log[i]=r;else log.push(r);synced[id]=k;changed=true;}
+  });
+  keep();if(changed)redraw();
+}
+/* enkratni prenos računov iz prejšnjega načina shranjevanja */
+async function migrate(known){
+  const s=await getDoc(at('izracun'));
+  const have=new Set([...known,...log.map(x=>String(x.id))]);
+  const extra=((s.exists()&&s.data().log)||[]).filter(x=>!have.has(String(x.id)));
+  if(extra.length){log.push(...extra);redraw();}
+}
+function pushHist(remote){
+  const norm=l=>JSON.stringify(l.map(h=>[h.s,h.e,h.p]));
+  const out={};let send=false,draw=false;
+  for(const t of ['diesel','petrol']){
+    const theirs=remote[t]||[],mine=fuelData[t].hist,m=new Map(theirs.map(h=>[h.s,h]));
+    mine.forEach(h=>{const r=m.get(h.s);if(!r||h.e>=r.e)m.set(h.s,h);});
+    const all=[...m.values()].sort((a,b)=>a.s<b.s?-1:1).slice(-1500);
+    out[t]=all;
+    if(norm(all)!==norm(mine)){fuelData[t].hist=all;ls(K[t]+'_hist2',JSON.stringify(all));draw=true;}
+    if(norm(all)!==norm(theirs))send=true;
+  }
+  if(draw)updateChart();
+  if(send)setDoc(at('izracun_hist'),out).catch(fail);
+}
+let remoteHist=null;
+window.addEventListener('hist-changed',()=>{if(uid&&remoteHist)pushHist(remoteHist);});
+window.addEventListener('fuel-log-changed',push);
+
+onAuthStateChanged(auth,user=>{
+  const b=$('authBtn');stops.forEach(s=>s());stops=[];ready=false;remoteHist=null;uid=user?user.uid:null;
+  if(!user){b.textContent='Prijava z Google';b.onclick=window.googleSignIn;return;}
+  b.textContent='Odjava · '+(user.displayName||user.email);b.onclick=()=>signOut(auth);
+  try{synced=JSON.parse(ls('izracun_synced_'+uid))||{};}catch(e){synced={};}
+  let first=true;
+  stops.push(onSnapshot(collection(db,'users',uid,'apps','izracun','entries'),{includeMetadataChanges:true},async snap=>{
+    pull(snap);
+    if(first&&!snap.metadata.fromCache){first=false;try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();}
+    else if(!first)push();
+  },fail));
+  stops.push(onSnapshot(at('izracun_hist'),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache&&!s.exists())return;remoteHist=(s.exists()&&s.data())||{};pushHist(remoteHist);},fail));
+});
 window.googleSignIn=async()=>{try{await signInWithPopup(auth,new GoogleAuthProvider());}catch(e){showToast('Prijava ni uspela: '+e.message);}};
-async function syncToCloud(user,entries,documentRef=doc(db,'users',user.uid,'apps','izracun')){const cloud=[];for(const item of entries){const copy={...item};if(typeof copy.photo==='string'&&copy.photo.startsWith('data:image/')){const photoRef=ref(storage,`users/${user.uid}/izracun/${copy.id}.jpg`);await uploadString(photoRef,copy.photo,'data_url');copy.photo=await getDownloadURL(photoRef);}cloud.push(copy);}const str=JSON.stringify(cloud);await setDoc(documentRef,{log:cloud});lastRemote=str;}
-window.addEventListener('fuel-log-changed',e=>{const user=auth?.currentUser;if(!user)return;const str=JSON.stringify(e.detail);if(str===lastRemote)return;syncToCloud(user,e.detail).catch(()=>showToast('Sinhronizacija ni uspela; preveri Firestore in Storage pravila.'));});
+window.openCloudPhoto=async ref=>{
+  if(!uid){showToast('Za ogled fotografije se prijavi.');return;}
+  try{const s=await getDoc(at('izracun','photos',ref.split(':')[1]));if(s.exists())openPhoto(s.data().data);else showToast('Fotografije ni v oblaku.');}catch(e){fail(e);}
+};
 </script>
 </body>
 </html>
