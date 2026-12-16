@@ -609,10 +609,19 @@ function parseAmzs(text) {
   return { s: iso(s), e: iso(e), diesel, petrol };
 }
 
-/* Glavni vir: cena na neavtocestni postaji PETROL PONIKVA */
+/* Glavni vir: cena na neavtocestni postaji PETROL PONIKVA (petrol.si) */
 const STATION_NAME = /petrol\s+ponikva|ponikva\s+petrol/i;
 const okPrice = v => Number.isFinite(v) && v > 1 && v < 3;
 const numOf = v => parseFloat(String(v && typeof v === 'object' ? v.price : v).replace(',', '.'));
+
+/* petrol.si – stran postaje BS PONIKVA (Q Max 95 in Q Max Diesel) */
+function parsePetrolSi(text) {
+  const clean = text.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\u00A0/g, ' ');
+  if (!/PONIKVA/i.test(clean)) return null;
+  const d = /Q\s*Max\s+Diesel\s*([1-4][.,]\d{3})\s*€/i.exec(clean), p = /Q\s*Max\s+95\s*([1-4][.,]\d{3})\s*€/i.exec(clean);
+  const diesel = d ? numOf(d[1]) : NaN, petrol = p ? numOf(p[1]) : NaN;
+  return okPrice(diesel) && okPrice(petrol) ? { diesel, petrol, label: 'Petrol Ponikva (petrol.si)' } : null;
+}
 
 /* goriva.si API (isti vir, iz katerega črpajo tudi druge strani) */
 function parseGorivaApi(text) {
@@ -686,9 +695,10 @@ async function fetchFuelPrices() {
   status.className = 'hint st warn';
   let ok = false;
 
-  /* 1) PETROL PONIKVA – goriva.si, nato spletnaorodja.si */
+  /* 1) PETROL PONIKVA – petrol.si, nato goriva.si, nato spletnaorodja.si */
   const apiBase = 'https://goriva.si/api/v1/search/?franchise=&o=&radius=';
-  const st = await fetchViaProxies(apiBase + '&position=&name=Ponikva', parseGorivaApi)
+  const st = await fetchViaProxies('https://www.petrol.si/prodajna-mesta/543-bs-ponikva-bencinski-servis', parsePetrolSi)
+          || await fetchViaProxies(apiBase + '&position=&name=Ponikva', parseGorivaApi)
           || await fetchViaProxies(apiBase + '&position=Ponikva&name=', parseGorivaApi)
           || await fetchViaProxies('https://spletnaorodja.si/cene-naftnih-derivatov-goriva', parseSpletnaOrodja);
   if (st) {
