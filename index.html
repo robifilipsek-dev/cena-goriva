@@ -191,9 +191,10 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
         <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: Petrol Ponikva, regulirane cene</p></div>
         <span id="delta" class="delta"></span>
       </div>
+      <p class="hint" id="last-change" style="margin:2px 0 10px"></p>
       <div class="cw">
         <canvas id="priceChart"></canvas>
-        <div id="chart-empty">Zgodovina cen se polni sproti ob tedenskih osvežitvah (vir: Petrol Ponikva, regulirane cene).</div>
+        <div id="chart-empty">Zgodovina cen se polni samodejno (vir: Petrol Ponikva, regulirane cene).</div>
       </div>
       <div class="seg sm" id="ranges">
         <button data-m="1" onclick="setRange(1)">1 mes.</button>
@@ -528,17 +529,23 @@ function priceSeries(cut) {
   return pts.filter(h => parseISO(h.e) >= cut);
 }
 
-function addOldPrice() {
-  const s = $('old-date').value, p = parseFloat($('old-price').value.replace(',', '.'));
-  if (!s || s > iso(new Date()) || !(p > 0.5 && p < 4)) { showToast('Vnesi pretekli datum in ceno.'); return; }
-  mergeHist(activeTab, [{ s, e: s, p, src: 'man' }]);
-  $('old-price').value = '';
-  updateChart();
-  showToast('Cena je dodana v graf.');
+/* Zadnja sprememba cene: razlika med trenutno in prejšnjo ceno ter datum veljave trenutne cene */
+function updateLastChange() {
+  const el = $('last-change');
+  if (!el) return;
+  const pts = priceSeries(new Date(0));
+  if (pts.length < 2) { el.textContent = ''; return; }
+  const a = pts[pts.length - 2], b = pts[pts.length - 1];
+  const diff = Math.round((b.p - a.p) * 1000) / 1000, pct = diff / a.p * 100;
+  const col = diff > 0 ? 'var(--up)' : diff < 0 ? 'var(--down)' : 'var(--mu)';
+  const sign = diff > 0 ? '+' : diff < 0 ? '−' : '';
+  el.innerHTML = 'Zadnja sprememba: <b style="color:' + col + '">' + sign + fmt(Math.abs(diff), 3) + ' €/l (' + sign + fmt(Math.abs(pct), 1) + ' %)</b>'
+    + ' · ' + fmt(a.p, 3) + ' → ' + fmt(b.p, 3) + ' €/l · velja od ' + fmtDate(parseISO(b.s), { day: 'numeric', month: 'numeric', year: 'numeric' });
 }
 
 function updateChart() {
   if (chart) { chart.destroy(); chart = null; }
+  updateLastChange();
   const cut = new Date(); cut.setHours(0, 0, 0, 0); cut.setMonth(cut.getMonth() - range);
   const pts = priceSeries(cut);
   const empty = pts.length < 2;
@@ -769,7 +776,6 @@ function loadSavedData() {
   }
   try { log = JSON.parse(ls('fuel_log')) || []; } catch (e) { log = []; }
   for (const t of ['diesel', 'petrol']) mergeHist(t, SEED[t].map(([s, e, p]) => ({ s, e, p })));
-  $('chart-note').insertAdjacentHTML('afterend', '<details><summary class="link">Dodaj ceno za nazaj</summary><div class="row" style="margin-top:10px"><input id="old-date" type="date" class="in" style="padding:10px" aria-label="Datum"><input id="old-price" inputmode="decimal" class="in" style="padding:10px" placeholder="€/l" aria-label="Cena"><button class="link" onclick="addOldPrice()">Dodaj</button></div></details>');
   renderLog();
   const savedRange = parseInt(ls('chart_range'), 10);
   if ([1, 3, 6, 12].includes(savedRange)) range = savedRange;
