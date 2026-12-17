@@ -812,7 +812,8 @@ function showToast(msg) {
 
 $('editDlg').addEventListener('click', e => { if (e.target === e.currentTarget) closeEdit(); });
 $('editDlg').addEventListener('close', () => { editId = null; });
-window.onload = loadSavedData;
+window.appLoadedP = new Promise(r => { window.__appLoaded = r; setTimeout(r, 8000); });
+window.onload = () => { try { loadSavedData(); } finally { window.__appLoaded(); } };
 </script>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
@@ -854,15 +855,16 @@ function push(){
   Object.keys(synced).filter(id=>!ids.has(id)).forEach(id=>write(id,{id:+id,del:true}));
 }
 function pull(snap){
-  let changed=false;
-  snap.docChanges().forEach(c=>{
-    const r=c.doc.data(),id=c.doc.id,i=log.findIndex(x=>String(x.id)===id);
+  let changed=false,added=0;
+  snap.docs.forEach(d=>{
+    const r=d.data(),id=d.id,i=log.findIndex(x=>String(x.id)===id);
     if(r.del){if(i>=0){log.splice(i,1);changed=true;}delete synced[id];return;}
     const k=key(r),mine=i>=0?key(log[i]):null;
     if(mine===k)synced[id]=k;
-    else if(mine===null?synced[id]===undefined:mine===synced[id]){if(i>=0)log[i]=r;else log.push(r);synced[id]=k;changed=true;}
+    else if(mine===null?synced[id]===undefined:mine===synced[id]){if(i>=0)log[i]=r;else{log.push(r);added++;}synced[id]=k;changed=true;}
   });
   keep();if(changed)redraw();
+  return added;
 }
 /* enkratni prenos računov iz prejšnjega načina shranjevanja */
 async function migrate(known){
@@ -889,15 +891,17 @@ let remoteHist=null;
 window.addEventListener('hist-changed',()=>{if(uid&&remoteHist)pushHist(remoteHist);});
 window.addEventListener('fuel-log-changed',push);
 
-onAuthStateChanged(auth,user=>{
+onAuthStateChanged(auth,async user=>{
   const b=$('authBtn');stops.forEach(s=>s());stops=[];ready=false;remoteHist=null;uid=user?user.uid:null;
   if(!user){b.textContent='Prijava z Google';b.onclick=window.googleSignIn;return;}
   b.textContent='Odjava · '+(user.displayName||user.email);b.onclick=()=>signOut(auth);
+  await window.appLoadedP;
+  if(uid!==user.uid)return;
   try{synced=JSON.parse(ls('izracun_synced_'+uid))||{};}catch(e){synced={};}
   let first=true;
   stops.push(onSnapshot(collection(db,'users',uid,'apps','izracun','entries'),{includeMetadataChanges:true},async snap=>{
-    pull(snap);
-    if(first&&!snap.metadata.fromCache){first=false;try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();}
+    const added=pull(snap);
+    if(first&&!snap.metadata.fromCache){first=false;showToast('Prijavljen · v oblaku je '+snap.docs.filter(d=>!d.data().del).length+' zapisov'+(added?', naloženih '+added:'')+'.');try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();}
     else if(!first)push();
   },fail));
   stops.push(onSnapshot(at('izracun_hist'),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache&&!s.exists())return;remoteHist=(s.exists()&&s.data())||{};pushHist(remoteHist);},fail));
