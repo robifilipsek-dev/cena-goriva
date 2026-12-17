@@ -86,7 +86,13 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .lt .nt{color:var(--tx);opacity:.8;font-style:italic;white-space:normal;overflow-wrap:anywhere;font-size:12px}
 .lt .meta{overflow-wrap:anywhere}
 .month-head{padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;display:flex;justify-content:space-between;gap:10px;font-size:12px;font-weight:800}.month-head span{color:var(--mu);font-weight:600}
+.note-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.note-chips:empty{display:none}
+.nchip{display:inline-flex;align-items:center;background:var(--soft);border-radius:999px;overflow:hidden}
+.nchip button{border:0;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--tx);cursor:pointer;padding:6px 4px 6px 11px}
+.nchip button.x{padding:6px 10px 6px 4px;color:var(--mu);font-size:14px;line-height:1}
 .pills{display:flex;gap:8px;flex-wrap:wrap}.pills .link{padding:8px 12px;background:var(--soft);border-radius:11px}
+.receipt-link{display:inline-flex;align-items:center;gap:5px;margin-top:6px;padding:0;border:0;background:none;font:inherit;font-size:11.5px;font-weight:700;color:var(--act);cursor:pointer}
+.receipt-link:hover{text-decoration:underline}
 .receipt-thumb{max-width:110px;max-height:80px;border-radius:8px;margin-top:6px;object-fit:cover;cursor:pointer}
 .in.pl{padding-right:16px}
 textarea.in{resize:none;min-height:0;height:48px;padding-top:12px;padding-bottom:12px;font-size:14px;font-weight:600;line-height:1.3;overflow:auto}
@@ -179,7 +185,7 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
       </div>
       <div class="notefield">
         <label class="lab" for="note">Opomba</label>
-        <input id="note" class="in pl" maxlength="200" list="saved-notes" placeholder="npr. stranka, vozilo, opomba"><datalist id="saved-notes"></datalist>
+        <input id="note" class="in pl" maxlength="200" list="saved-notes" placeholder="npr. stranka, vozilo, opomba"><datalist id="saved-notes"></datalist><div class="note-chips" data-for="note"></div>
         <input id="receipt-photo-camera" type="file" accept="image/*" capture="environment" hidden onchange="readReceiptPhoto(this,'new')"><input id="receipt-photo-gallery" type="file" accept="image/*" hidden onchange="readReceiptPhoto(this,'new')">
         <div class="pills photo-actions"><button type="button" class="link" onclick="$('receipt-photo-camera').click()">📷 Fotoaparat</button><button type="button" class="link" onclick="$('receipt-photo-gallery').click()">🖼️ Uvozi iz galerije</button></div><span id="photo-status" class="hint"></span>
       </div>
@@ -224,7 +230,7 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
       <div><label class="lab" for="e-disc">Popust [centi na liter]</label><input id="e-disc" class="in pl" type="number" step="0.1" inputmode="decimal" oninput="editPreview()" onkeypress="allowComma(event)"></div>
       <div class="notefield">
         <label class="lab" for="e-note">Opomba</label>
-        <input id="e-note" class="in pl" maxlength="200" list="saved-notes" placeholder="npr. stranka, vozilo, opomba">
+        <input id="e-note" class="in pl" maxlength="200" list="saved-notes" placeholder="npr. stranka, vozilo, opomba"><div class="note-chips" data-for="e-note"></div>
         <input id="edit-photo-camera" type="file" accept="image/*" capture="environment" hidden onchange="readReceiptPhoto(this,'edit')"><input id="edit-photo-gallery" type="file" accept="image/*" hidden onchange="readReceiptPhoto(this,'edit')"><div class="pills photo-actions"><button type="button" class="link" onclick="$('edit-photo-camera').click()">📷 Fotoaparat</button><button type="button" class="link" onclick="$('edit-photo-gallery').click()">🖼️ Uvozi iz galerije</button></div><span id="edit-photo-status" class="hint"></span>
       </div>
       <div class="etot"><span>Znesek</span><b id="e-total">0,00 €</b></div>
@@ -397,7 +403,22 @@ let newPhoto = '', editPhoto = '';
 function saveLog() { ls('fuel_log', JSON.stringify(log)); renderLog(); renderNoteChoices(); window.dispatchEvent(new CustomEvent('fuel-log-changed',{detail:log})); }
 function resizePhoto(file) { return new Promise((resolve,reject)=>{ const im=new Image(), u=URL.createObjectURL(file); im.onload=()=>{const scale=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement('canvas');c.width=Math.round(im.width*scale);c.height=Math.round(im.height*scale);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);resolve(c.toDataURL('image/jpeg',.76));};im.onerror=reject;im.src=u; }); }
 async function readReceiptPhoto(input,where) { const file=input.files&&input.files[0];if(!file)return;try{const data=await resizePhoto(file);if(where==='new'){newPhoto=data;$('photo-status').textContent='Fotografija pripravljena za shranjevanje.';}else{editPhoto=data;$('edit-photo-status').textContent='Fotografija pripravljena za shranjevanje.';}}catch(e){showToast('Fotografije ni bilo mogoče prebrati.');}finally{input.value='';} }
-function renderNoteChoices(){const opts=[...new Set(log.map(x=>(x.n||'').trim()).filter(Boolean))];$('saved-notes').innerHTML=opts.map(n=>`<option value="${esc(n)}"></option>`).join('');}
+let NOTES=[];
+function renderNoteChoices(){
+  let st=[],hid={};
+  try{st=JSON.parse(ls('izracun_notes')||'[]')||[];}catch(e){}
+  try{hid=JSON.parse(ls('izracun_notes_hidden')||'{}')||{};}catch(e){}
+  const last=new Map();
+  [...log].filter(x=>x.k!=='mark').sort((a,b)=>b.id-a.id).forEach(x=>{const n=(x.n||'').trim();if(n&&!last.has(n))last.set(n,x.id);});
+  const all=[...new Set([...last.keys(),...st])];
+  ls('izracun_notes',JSON.stringify(all.slice(0,100)));
+  NOTES=all.filter(n=>!(hid[n]&&hid[n]>(last.get(n)||0)));
+  $('saved-notes').innerHTML=NOTES.map(n=>`<option value="${esc(n)}"></option>`).join('');
+  const chips=NOTES.slice(0,10).map((n,i)=>`<span class="nchip"><button type="button" onclick="pickNote(${i},this)">${esc(n)}</button><button type="button" class="x" aria-label="Odstrani iz seznama" onclick="hideNote(${i})">×</button></span>`).join('');
+  document.querySelectorAll('.note-chips').forEach(el=>{el.innerHTML=chips;});
+}
+function pickNote(i,btn){const inp=$(btn.closest('.note-chips').dataset.for);if(!inp)return;inp.value=NOTES[i]||'';inp.dispatchEvent(new Event('input',{bubbles:true}));}
+function hideNote(i){let hid={};try{hid=JSON.parse(ls('izracun_notes_hidden')||'{}')||{};}catch(e){}hid[NOTES[i]]=Date.now();ls('izracun_notes_hidden',JSON.stringify(hid));renderNoteChoices();}
 function downloadBlob(blob, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
@@ -405,6 +426,7 @@ function downloadBlob(blob, name) {
 }
 
 function openPhoto(data){if(!data)return;if(data.startsWith('fs:')){if(window.openCloudPhoto)window.openCloudPhoto(data);return;}if(!data.startsWith('data:')){window.open(data,'_blank','noopener');return;}const w=window.open('about:blank','_blank');fetch(data).then(r=>r.blob()).then(b=>{const u=URL.createObjectURL(b);if(w)w.location=u;else downloadBlob(b,'racun.jpg');}).catch(()=>{if(w)w.close();showToast('Fotografije ni bilo mogoče odpreti.');});}
+function openReceipt(id){const x=log.find(y=>y.id===id);if(x)openPhoto(x.photo);}
 
 
 
@@ -432,7 +454,7 @@ function renderLog() {
   const groups=new Map();log.forEach(x=>{const d=new Date(x.t),key=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(x);});
   const now=new Date(),cur=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`,curRows=groups.get(cur)||[];const sum=curRows.reduce((a,x)=>a+x.tot,0),lit=curRows.reduce((a,x)=>a+x.l,0);
   $('log-sum').textContent=log.length?`Ta mesec: ${fmt(sum)} € za ${fmt(lit)} l · ${log.length} računov skupaj`:'Ni shranjenih računov';
-  $('log').innerHTML=[...groups.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([key,rows])=>{const total=rows.reduce((a,x)=>a+x.tot,0),liters=rows.reduce((a,x)=>a+x.l,0),label=new Date(key+'-01T12:00:00').toLocaleDateString('sl-SI',{month:'long',year:'numeric'});return `<div class="month-head">${label}<span>${fmt(liters)} l · ${fmt(total)} €</span></div>`+rows.map(x=>`<div class="li"><span class="dot ${x.f}"></span><div class="lt"><b>${fmt(x.tot)} €</b><span class="meta">${fmtDate(new Date(x.t), { day: 'numeric', month: 'numeric', year: 'numeric' })} · ${x.f === 'diesel' ? 'Dizel' : 'Bencin 95'} · ${fmt(x.l)} l × ${fmt(x.p, 3)} €${x.d ? ' − ' + fmt(x.d, 1) + ' c' : ''}</span>${x.n ? `<span class="nt">${esc(x.n)}</span>` : ''}${x.photo?`<img class="receipt-thumb" src="${x.photo}" alt="Fotografija računa" onclick="openPhoto(this.src)">`:''}</div><div class="acts"><button class="x" onclick="openEdit(${x.id})" aria-label="Uredi račun" title="Uredi">${EDIT_IC}</button><button class="x" onclick="delEntry(${x.id})" aria-label="Izbriši račun" title="Izbriši">×</button></div></div>`).join('');}).join('');
+  $('log').innerHTML=[...groups.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([key,rows])=>{const total=rows.reduce((a,x)=>a+x.tot,0),liters=rows.reduce((a,x)=>a+x.l,0),label=new Date(key+'-01T12:00:00').toLocaleDateString('sl-SI',{month:'long',year:'numeric'});return `<div class="month-head">${label}<span>${fmt(liters)} l · ${fmt(total)} €</span></div>`+rows.map(x=>`<div class="li"><span class="dot ${x.f}"></span><div class="lt"><b>${fmt(x.tot)} €</b><span class="meta">${fmtDate(new Date(x.t), { day: 'numeric', month: 'numeric', year: 'numeric' })} · ${x.f === 'diesel' ? 'Dizel' : 'Bencin 95'} · ${fmt(x.l)} l × ${fmt(x.p, 3)} €${x.d ? ' − ' + fmt(x.d, 1) + ' c' : ''}</span>${x.n ? `<span class="nt">${esc(x.n)}</span>` : ''}${x.photo?`<button type="button" class="receipt-link" onclick="openReceipt(${x.id})"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 9"/></svg>Fotografija računa</button>`:''}</div><div class="acts"><button class="x" onclick="openEdit(${x.id})" aria-label="Uredi račun" title="Uredi">${EDIT_IC}</button><button class="x" onclick="delEntry(${x.id})" aria-label="Izbriši račun" title="Izbriši">×</button></div></div>`).join('');}).join('');
 }
 
 /* ---------- Urejanje računa ---------- */
@@ -777,6 +799,7 @@ function loadSavedData() {
   try { log = JSON.parse(ls('fuel_log')) || []; } catch (e) { log = []; }
   for (const t of ['diesel', 'petrol']) mergeHist(t, SEED[t].map(([s, e, p]) => ({ s, e, p })));
   renderLog();
+  renderNoteChoices();
   const savedRange = parseInt(ls('chart_range'), 10);
   if ([1, 3, 6, 12].includes(savedRange)) range = savedRange;
   document.querySelectorAll('#ranges button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.m === range));
