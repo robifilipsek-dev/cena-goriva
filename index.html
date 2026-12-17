@@ -123,7 +123,7 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
     <div class="row">
       <div>
         <h1 id="app-title">Izračun cene dizla</h1>
-        <p class="hint">Slovenija · cena se shrani na napravi</p>
+        <p class="hint" id="sync-status">Slovenija · cena se shrani na napravi</p>
       </div>
       <div class="row" style="gap:8px">
         <button id="authBtn" class="link" onclick="googleSignIn()">Prijava z Google</button>
@@ -823,7 +823,11 @@ const firebaseConfig={apiKey:'AIzaSyDrwx4gQx-ps_kunJjA_mgpl_FWr_fIT2s',authDomai
 const app=initializeApp(firebaseConfig),auth=getAuth(app);
 const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
 let uid=null,stops=[],synced={},ready=false;
-const fail=e=>showToast('Sinhronizacija ni uspela ('+(e.code||e.message)+').');
+let who='',cloudN=0;
+const setSync=(t,err)=>{const e=$('sync-status');if(!e)return;e.textContent=t;e.style.color=err?'#c0392b':'';
+  if(uid){const a=document.createElement('a');a.href='#';a.textContent=' · Ponovna sinhronizacija';a.onclick=ev=>{ev.preventDefault();window.resyncAll();};e.appendChild(a);}};
+const fail=e=>{const m='Sinhronizacija ni uspela ('+(e.code||e.message)+').';showToast(m);setSync(m,true);};
+window.resyncAll=()=>{if(!uid)return;try{localStorage.removeItem('izracun_synced_'+uid);}catch(e){}location.reload();};
 const at=(...p)=>doc(db,'users',uid,'apps',...p);
 const key=o=>JSON.stringify(o,Object.keys(o).sort());
 const keep=()=>ls('izracun_synced_'+uid,JSON.stringify(synced));
@@ -893,7 +897,8 @@ window.addEventListener('fuel-log-changed',push);
 
 onAuthStateChanged(auth,async user=>{
   const b=$('authBtn');stops.forEach(s=>s());stops=[];ready=false;remoteHist=null;uid=user?user.uid:null;
-  if(!user){b.textContent='Prijava z Google';b.onclick=window.googleSignIn;return;}
+  if(!user){b.textContent='Prijava z Google';b.onclick=window.googleSignIn;setSync('Nisi prijavljen · podatki so samo na tej napravi');return;}
+  who=user.email||user.displayName||'';setSync('Prijavljen kot '+who+' · povezujem z oblakom …');
   b.textContent='Odjava · '+(user.displayName||user.email);b.onclick=()=>signOut(auth);
   await window.appLoadedP;
   if(uid!==user.uid)return;
@@ -901,8 +906,11 @@ onAuthStateChanged(auth,async user=>{
   let first=true;
   stops.push(onSnapshot(collection(db,'users',uid,'apps','izracun','entries'),{includeMetadataChanges:true},async snap=>{
     const added=pull(snap);
-    if(first&&!snap.metadata.fromCache){first=false;showToast('Prijavljen · v oblaku je '+snap.docs.filter(d=>!d.data().del).length+' zapisov'+(added?', naloženih '+added:'')+'.');try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();}
+    if(!snap.metadata.fromCache)cloudN=snap.docs.filter(d=>!d.data().del).length;
+    if(first&&!snap.metadata.fromCache){first=false;try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();
+      showToast('Prijavljen · v oblaku je '+cloudN+' zapisov'+(added?', naloženih '+added:'')+'.');}
     else if(!first)push();
+    if(!snap.metadata.fromCache)setSync('Prijavljen kot '+who+' · v oblaku '+cloudN+' zapisov · na tej napravi '+log.length);
   },fail));
   stops.push(onSnapshot(at('izracun_hist'),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache&&!s.exists())return;remoteHist=(s.exists()&&s.data())||{};pushHist(remoteHist);},fail));
 });
