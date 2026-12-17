@@ -824,8 +824,10 @@ const app=initializeApp(firebaseConfig),auth=getAuth(app);
 const db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
 let uid=null,stops=[],synced={},ready=false;
 let who='',cloudN=0;
-const setSync=(t,err)=>{const e=$('sync-status');if(!e)return;e.textContent=t;e.style.color=err?'#c0392b':'';
-  if(uid){const a=document.createElement('a');a.href='#';a.textContent=' · Ponovna sinhronizacija';a.onclick=ev=>{ev.preventDefault();window.resyncAll();};e.appendChild(a);}};
+const baseTxt=($('sync-status')||{}).textContent||'';
+const setSync=(t,err)=>{const e=$('sync-status');if(!e)return;
+  e.textContent=err?t:(uid?'Slovenija · sinhronizirano z Google računom':baseTxt);e.style.color=err?'#c0392b':'';
+  if(err&&uid){const a=document.createElement('a');a.href='#';a.textContent=' · Ponovna sinhronizacija';a.onclick=ev=>{ev.preventDefault();window.resyncAll();};e.appendChild(a);}};
 const fail=e=>{const m='Sinhronizacija ni uspela ('+(e.code||e.message)+').';showToast(m);setSync(m,true);};
 window.resyncAll=()=>{if(!uid)return;try{localStorage.removeItem('izracun_synced_'+uid);}catch(e){}location.reload();};
 const at=(...p)=>doc(db,'users',uid,'apps',...p);
@@ -907,8 +909,7 @@ onAuthStateChanged(auth,async user=>{
   stops.push(onSnapshot(collection(db,'users',uid,'apps','izracun','entries'),{includeMetadataChanges:true},async snap=>{
     const added=pull(snap);
     if(!snap.metadata.fromCache)cloudN=snap.docs.filter(d=>!d.data().del).length;
-    if(first&&!snap.metadata.fromCache){first=false;try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();
-      showToast('Prijavljen · v oblaku je '+cloudN+' zapisov'+(added?', naloženih '+added:'')+'.');}
+    if(first&&!snap.metadata.fromCache){first=false;try{await migrate(snap.docs.map(d=>d.id));}catch(e){fail(e);}ready=true;push();}
     else if(!first)push();
     if(!snap.metadata.fromCache)setSync('Prijavljen kot '+who+' · v oblaku '+cloudN+' zapisov · na tej napravi '+log.length);
   },fail));
