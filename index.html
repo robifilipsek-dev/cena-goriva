@@ -94,6 +94,10 @@ button:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
 .receipt-link{display:inline-flex;align-items:center;gap:5px;margin-top:6px;padding:0;border:0;background:none;font:inherit;font-size:11.5px;font-weight:700;color:var(--act);cursor:pointer}
 .receipt-link:hover{text-decoration:underline}
 .receipt-thumb{max-width:110px;max-height:80px;border-radius:8px;margin-top:6px;object-fit:cover;cursor:pointer}
+.mic{position:absolute;right:38px;top:50%;transform:translateY(-50%);width:34px;height:34px;border-radius:11px;display:flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--mu);cursor:pointer;padding:0;transition:background .2s,color .2s}
+.mic:hover{color:var(--tx)}
+.mic.on{background:var(--act);color:#fff;animation:micPulse 1.3s ease-in-out infinite}
+@keyframes micPulse{0%,100%{opacity:1}50%{opacity:.65}}
 .in.pl{padding-right:16px}
 textarea.in{resize:none;min-height:0;height:48px;padding-top:12px;padding-bottom:12px;font-size:14px;font-weight:600;line-height:1.3;overflow:auto}
 select.in{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%238d96a2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 16px center}
@@ -160,6 +164,7 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
         <label class="lab" for="liters">Količina točenega goriva [litri]</label>
         <div class="field">
           <input id="liters" class="in" type="number" step="0.01" oninput="calculate()" onkeypress="allowComma(event)">
+          <button type="button" class="mic" onclick="glasLitri('liters',this)" title="Glasovni vnos količine" aria-label="Glasovni vnos količine"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg></button>
           <span class="unit">l</span>
         </div>
       </div>
@@ -194,13 +199,13 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
 
     <div class="sec">
       <div class="row" style="align-items:flex-start">
-        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note">Vir: Petrol Ponikva, regulirane cene</p></div>
+        <div><h2 id="chart-title">Gibanje cene dizla</h2><p class="hint" id="chart-note"></p></div>
         <span id="delta" class="delta"></span>
       </div>
       <p class="hint" id="last-change" style="margin:2px 0 10px"></p>
       <div class="cw">
         <canvas id="priceChart"></canvas>
-        <div id="chart-empty">Zgodovina cen se polni samodejno (vir: Petrol Ponikva, regulirane cene).</div>
+        <div id="chart-empty">Zgodovina cen se polni samodejno.</div>
       </div>
       <div class="seg sm" id="ranges">
         <button data-m="1" onclick="setRange(1)">1 mes.</button>
@@ -225,7 +230,7 @@ dialog::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(3px)}
       </div>
       <div class="g2">
         <div><label class="lab" for="e-price">Cena [€/l]</label><input id="e-price" class="in pl" type="number" step="0.001" inputmode="decimal" oninput="editPreview()" onkeypress="allowComma(event)"></div>
-        <div><label class="lab" for="e-liters">Litri</label><input id="e-liters" class="in pl" type="number" step="0.01" inputmode="decimal" oninput="editPreview()" onkeypress="allowComma(event)"></div>
+        <div><label class="lab" for="e-liters">Litri</label><div class="field"><input id="e-liters" class="in pl" style="padding-right:50px" type="number" step="0.01" inputmode="decimal" oninput="editPreview()" onkeypress="allowComma(event)"><button type="button" class="mic" style="right:8px" onclick="glasLitri('e-liters',this)" title="Glasovni vnos količine" aria-label="Glasovni vnos količine"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg></button></div></div>
       </div>
       <div><label class="lab" for="e-disc">Popust [centi na liter]</label><input id="e-disc" class="in pl" type="number" step="0.1" inputmode="decimal" oninput="editPreview()" onkeypress="allowComma(event)"></div>
       <div class="notefield">
@@ -364,6 +369,80 @@ function loadTabInputs() {
   $('liters').value = l !== null ? l : '';
   $('use-discount').checked = !!d.useDiscount;
   updateDiscountUI();
+}
+
+/* ---------- Glasovni vnos količine goriva ---------- */
+const SL_U = {'nič':0,'ena':1,'en':1,'eno':1,'dva':2,'dve':2,'tri':3,'štiri':4,'pet':5,'šest':6,'sedem':7,'osem':8,'devet':9,'deset':10,'enajst':11,'dvanajst':12,'trinajst':13,'štirinajst':14,'petnajst':15,'šestnajst':16,'sedemnajst':17,'osemnajst':18,'devetnajst':19};
+const SL_T = {'dvajset':20,'trideset':30,'štirideset':40,'petdeset':50,'šestdeset':60,'sedemdeset':70,'osemdeset':80,'devetdeset':90};
+function slWord(w) {
+  if (w in SL_U) return SL_U[w];
+  if (w in SL_T) return SL_T[w];
+  if (w === 'sto') return 100;
+  const m = /^(.+?)in(.+)$/.exec(w);               /* petinštirideset = 45 */
+  if (m && (m[1] in SL_U) && SL_U[m[1]] < 10 && (m[2] in SL_T)) return SL_T[m[2]] + SL_U[m[1]];
+  return null;
+}
+function parseLiters(text) {
+  let t = String(text || '').toLowerCase()
+    .replace(/(\d)\s*(?:celih|cela|cele|cel|vejica|vejico|pika|zarez|zareza)\s*(\d)/g, '$1.$2')
+    .replace(/(\d)\s*,\s*(\d)/g, '$1.$2')
+    .replace(/(\d+)\s+in\s+pol\b/g, (m, a) => (+a + 0.5));
+  let m = t.match(/\d+(?:\.\d+)?/);
+  let n = NaN;
+  if (m) n = parseFloat(m[0]);
+  else {                                            /* številke z besedami */
+    const tok = t.replace(/[.,!?]/g, ' ').split(/\s+/).filter(Boolean);
+    let whole = 0, dec = '', seenSep = false, any = false;
+    for (const w of tok) {
+      if (/^(celih|cela|cele|cel|vejica|vejico|pika|zarez|zareza)$/.test(w)) { seenSep = true; continue; }
+      if (w === 'pol' && !seenSep) { dec = '5'; seenSep = true; any = true; continue; }
+      const v = slWord(w);
+      if (v === null) continue;
+      any = true;
+      if (seenSep) dec += String(v); else whole += v;
+    }
+    if (any) n = parseFloat(whole + (dec ? '.' + dec : ''));
+  }
+  return Number.isFinite(n) && n > 0 && n < 1000 ? n : NaN;
+}
+
+let glasRec = null;
+function glasLitri(id, btn) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { showToast('Glasovni vnos tu ni podprt. Uporabi 🎤 na tipkovnici.'); $(id).focus(); return; }
+  if (glasRec) { try { glasRec.stop(); } catch (e) {} return; }          /* drugi dotik = konec */
+  let got = false, err = false;
+  const r = new SR();
+  glasRec = r;
+  r.lang = 'sl-SI'; r.continuous = false; r.interimResults = false; r.maxAlternatives = 3;
+  r.onstart = () => { btn.classList.add('on'); showToast('Povej količino, npr. »45,5 litra«'); };
+  r.onresult = e => {
+    got = true;
+    const alts = Array.from(e.results[0] || []).map(a => a.transcript);
+    let v = NaN, heard = alts[0] || '';
+    for (const a of alts) { v = parseLiters(a); if (Number.isFinite(v)) { heard = a; break; } }
+    if (Number.isFinite(v)) {
+      const el = $(id);
+      el.value = String(Math.round(v * 100) / 100);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      showToast('Prepoznano: ' + String(v).replace('.', ',') + ' l');
+    } else showToast('Nisem razločil količine' + (heard ? ' (»' + heard + '«)' : '') + '.');
+  };
+  r.onerror = e => {
+    err = true;
+    const msg = { 'not-allowed': 'Dostop do mikrofona je zavrnjen. Dovoli ga v nastavitvah brskalnika.',
+      'service-not-allowed': 'Prepoznava govora ni dovoljena. Uporabi 🎤 na tipkovnici.',
+      'language-not-supported': 'Slovenščina na tej napravi ni podprta. Uporabi 🎤 na tipkovnici.',
+      'audio-capture': 'Mikrofona ni mogoče uporabiti.', 'network': 'Težava z omrežjem pri prepoznavi govora.',
+      'no-speech': 'Nisem zaznal govora, poskusi znova.', 'aborted': '' }[e.error];
+    if (msg !== '') showToast(msg || 'Napaka pri glasovnem vnosu (' + e.error + ').');
+    if (['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(e.error)) $(id).focus();
+  };
+  r.onend = () => {
+    btn.classList.remove('on'); glasRec = null;
+    if (!got && !err) showToast('Nisem zaznal govora, poskusi znova.');
+  };
+  try { r.start(); } catch (e) { glasRec = null; btn.classList.remove('on'); showToast('Zagon mikrofona ni uspel.'); }
 }
 
 function calculate() {
@@ -573,7 +652,7 @@ function updateChart() {
   const empty = pts.length < 2;
   $('chart-empty').style.display = empty ? 'flex' : 'none';
   $('priceChart').style.display = empty ? 'none' : 'block';
-  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = 'Vir: Petrol Ponikva, regulirane cene'; return; }
+  if (empty) { $('delta').textContent = ''; $('chart-note').textContent = ''; return; }
 
   const first = pts[0].p, last = pts[pts.length - 1].p, pct = (last - first) / first * 100;
   const dl = $('delta');
@@ -582,7 +661,7 @@ function updateChart() {
   const from = parseISO(pts[0].s);
   $('chart-note').textContent = from - cut > 20 * 864e5
     ? 'Podatki so na voljo od ' + fmtDate(from, { day: 'numeric', month: 'numeric', year: 'numeric' })
-    : 'Vir: Petrol Ponikva, regulirane cene';
+    : '';
 
   const vals = pts.map(h => h.p), lo0 = Math.min(...vals), hi0 = Math.max(...vals);
   let yMin = Math.floor(lo0 * 10 + 1e-9) / 10, yMax = Math.ceil(hi0 * 10 - 1e-9) / 10;
@@ -747,7 +826,7 @@ function staleNote() {
 
 async function fetchFuelPrices() {
   const status = $('price-status'), dateEl = $('price-date');
-  status.textContent = 'Preverjam ceno na postaji Petrol Ponikva …';
+  status.textContent = 'Preverjam ceno …';
   status.className = 'hint st warn';
   let ok = false;
 
@@ -766,9 +845,9 @@ async function fetchFuelPrices() {
     ls('diesel_price', fuelData.diesel.price);
     ls('petrol95_price', fuelData.petrol.price);
     ls('fuel_last_update', new Date().toISOString());
-    status.textContent = 'Posodobljeno: Petrol Ponikva';
+    status.textContent = '';
     status.className = 'hint st ok';
-    dateEl.textContent = 'Vir: ' + st.label + ' · osveženo ' + new Date().toLocaleDateString('sl-SI');
+    dateEl.textContent = 'Osveženo ' + new Date().toLocaleDateString('sl-SI');
     loadTabInputs(); calculate(); updateChart();
     ok = true;
   }
